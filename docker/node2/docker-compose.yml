@@ -1,0 +1,85 @@
+version: '3.8'
+
+# Node 2 (Replica): MEAF Service + PostgreSQL Replica + Identity Service
+services:
+  postgres-replica:
+    image: postgres:14-alpine
+    container_name: mazhai-postgres-node2
+    hostname: postgres-node2
+    environment:
+      POSTGRES_DB: mazhai
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres-node2-data:/var/lib/postgresql/data
+    networks:
+      - mazhai-cluster
+    # Note: Replication setup requires manual configuration
+    # See: scripts/setup-replication.sh
+    restart: unless-stopped
+
+  meaf-service:
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+    container_name: mazhai-meaf-node2
+    hostname: meaf-node2
+    ports:
+      - "8081:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-node2:5432/mazhai
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:-postgres}
+      MEAF_JWT_SECRET: ${JWT_SECRET:-3cf3bd9f2da514c2227cb28db9b723cb5ab61dae1d6a929897701ad1aea54bb3}
+      SERVER_PORT: 8080
+    depends_on:
+      - postgres-replica
+    networks:
+      - mazhai-cluster
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/api/actuator/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+
+  identity-service:
+    image: mazhai/identity-service:latest
+    container_name: mazhai-identity-node2
+    hostname: identity-node2
+    ports:
+      - "8082:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      JWT_SECRET: ${JWT_SECRET:-3cf3bd9f2da514c2227cb28db9b723cb5ab61dae1d6a929897701ad1aea54bb3}
+    networks:
+      - mazhai-cluster
+    restart: unless-stopped
+
+  audit-service:
+    image: mazhai/audit-service:latest
+    container_name: mazhai-audit-node2
+    hostname: audit-node2
+    ports:
+      - "8083:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      POSTGRES_URL: jdbc:postgresql://postgres-node2:5432/mazhai
+    depends_on:
+      - postgres-replica
+    networks:
+      - mazhai-cluster
+    restart: unless-stopped
+
+networks:
+  mazhai-cluster:
+    external: true
+    name: mazhai-cluster
+
+volumes:
+  postgres-node2-data:
+    name: mazhai-postgres-node2-data

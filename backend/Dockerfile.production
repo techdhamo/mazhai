@@ -1,0 +1,64 @@
+# Mazhai MEAF Service - Production Dockerfile
+# Multi-stage build for optimized image size
+
+# ============================================================================
+# Stage 1: Build
+# ============================================================================
+FROM eclipse-temurin:21-jdk-alpine AS build
+
+WORKDIR /app
+
+# Copy Maven wrapper and pom.xml
+COPY mvnw .
+COPY .mvn .mvn
+COPY pom.xml .
+
+# Download dependencies (cached layer)
+RUN chmod +x mvnw && ./mvnw dependency:go-offline -B
+
+# Copy source code
+COPY src ./src
+
+# Build application
+RUN ./mvnw clean package -DskipTests -B
+
+# ============================================================================
+# Stage 2: Runtime
+# ============================================================================
+FROM eclipse-temurin:21-jre-alpine
+
+# Install curl for healthchecks
+RUN apk add --no-cache curl
+
+# Create non-root user
+RUN addgroup -g 1001 -S mazhai && \
+    adduser -u 1001 -S mazhai -G mazhai
+
+WORKDIR /app
+
+# Copy JAR from build stage
+COPY --from=build /app/target/meaf-backend-*.jar app.jar
+
+# Change ownership
+RUN chown -R mazhai:mazhai /app
+
+# Switch to non-root user
+USER mazhai
+
+# Expose port
+EXPOSE 8080
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+  CMD curl -f http://localhost:8080/api/actuator/health || exit 1
+
+# JVM options for production
+ENV JAVA_OPTS="-Xms256m -Xmx1g \
+  -XX:+UseG1GC \
+  -XX:MaxGCPauseMillis=200 \
+  -XX:+UseStringDeduplication \
+  -XX:+OptimizeStringConcat \
+  -Djava.security.egd=file:/dev/./urandom"
+
+# Run application
+ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -jar app.jar"]

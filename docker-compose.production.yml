@@ -1,0 +1,376 @@
+version: '3.8'
+
+# Mazhai Production Deployment
+# Complete stack: PostgreSQL, Redis, Spring Boot, Next.js, Cloudflare Tunnel
+
+services:
+  # ============================================================================
+  # DATABASE LAYER
+  # ============================================================================
+  
+  postgres:
+    image: postgres:14-alpine
+    container_name: mazhai-postgres
+    hostname: postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-mazhai}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_INITDB_ARGS: "-c wal_level=replica -c max_wal_senders=3"
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports:
+      - "${POSTGRES_PORT:-15432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./web/lib/meaf/schema-v2.sql:/docker-entrypoint-initdb.d/1-schema.sql
+      - ./web/lib/meaf/seed-data-v2.sql:/docker-entrypoint-initdb.d/2-seed.sql
+      - ./web/lib/meaf/recursive-cte.sql:/docker-entrypoint-initdb.d/3-functions.sql
+      - ./backups:/backups
+    networks:
+      - mazhai-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+        reservations:
+          cpus: '1'
+          memory: 512M
+
+  redis:
+    image: redis:7-alpine
+    container_name: mazhai-redis
+    hostname: redis
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-redis123}
+    ports:
+      - "${REDIS_PORT:-16379}:6379"
+    volumes:
+      - redis-data:/data
+    networks:
+      - mazhai-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "--raw", "incr", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 512M
+
+  # ============================================================================
+  # BACKEND SERVICES (Spring Boot)
+  # ============================================================================
+
+  meaf-service:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.production
+      args:
+        - BUILD_VERSION=${BUILD_VERSION:-2.0.0}
+    image: mazhai/meaf-service:${BUILD_VERSION:-2.0.0}
+    container_name: mazhai-meaf
+    hostname: meaf-service
+    ports:
+      - "${MEAF_PORT:-18080}:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-mazhai}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      MEAF_JWT_SECRET: ${JWT_SECRET}
+      MEAF_JWT_EXPIRATION: ${JWT_EXPIRATION:-604800000}
+      MEAF_SEM_VERSION: 2.0.0
+      SERVER_PORT: 8080
+      JAVA_OPTS: "-Xms256m -Xmx1g -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - mazhai-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/api/actuator/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 1G
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ============================================================================
+  # FRONTEND (Next.js)
+  # ============================================================================
+
+  frontend:
+    build:
+      context: ./web
+      dockerfile: Dockerfile.production
+      args:
+        - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-http://localhost:8080/api}
+        - BUILD_VERSION=${BUILD_VERSION:-2.0.0}
+    image: mazhai/frontend:${BUILD_VERSION:-2.0.0}
+    container_name: mazhai-frontend
+    hostname: frontend
+    ports:
+      - "${FRONTEND_PORT:-13000}:3000"
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://meaf-service:8080/api}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://mazhai.dev}
+      JWT_SECRET: ${JWT_SECRET}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-mazhai}
+    depends_on:
+      - meaf-service
+    networks:
+      - mazhai-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 1G
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ============================================================================
+  # REVERSE PROXY & LOAD BALANCER
+  # ============================================================================
+
+  nginx:
+    image: nginx:alpine
+    container_name: mazhai-nginx
+    hostname: nginx
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./docker/nginx/ssl:/etc/nginx/ssl:ro
+      - nginx-cache:/var/cache/nginx
+    depends_on:
+      - frontend
+      - meaf-service
+    networks:
+      - mazhai-network
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 256M
+
+  # ============================================================================
+  # CLOUDFLARE TUNNEL (Public Access)
+  # ============================================================================
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: mazhai-cloudflared
+    hostname: cloudflared
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      - nginx
+    networks:
+      - mazhai-network
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 128M
+
+  # ============================================================================
+  # MONITORING & OBSERVABILITY
+  # ============================================================================
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: mazhai-prometheus
+    hostname: prometheus
+    ports:
+      - "${PROMETHEUS_PORT:-19090}:9090"
+    volumes:
+      - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=30d'
+    networks:
+      - mazhai-network
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 512M
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: mazhai-grafana
+    hostname: grafana
+    ports:
+      - "${GRAFANA_PORT:-13001}:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_INSTALL_PLUGINS: grafana-clock-panel
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./docker/grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./docker/grafana/datasources:/etc/grafana/provisioning/datasources:ro
+    depends_on:
+      - prometheus
+    networks:
+      - mazhai-network
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 512M
+
+  # ============================================================================
+  # LOG AGGREGATION
+  # ============================================================================
+
+  loki:
+    image: grafana/loki:latest
+    container_name: mazhai-loki
+    hostname: loki
+    ports:
+      - "${LOKI_PORT:-3100}:3100"
+    volumes:
+      - ./docker/loki/loki-config.yml:/etc/loki/local-config.yaml:ro
+      - loki-data:/loki
+    command: -config.file=/etc/loki/local-config.yaml
+    networks:
+      - mazhai-network
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 512M
+
+  promtail:
+    image: grafana/promtail:latest
+    container_name: mazhai-promtail
+    hostname: promtail
+    volumes:
+      - ./docker/promtail/promtail-config.yml:/etc/promtail/config.yml:ro
+      - /var/log:/var/log:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+    command: -config.file=/etc/promtail/config.yml
+    depends_on:
+      - loki
+    networks:
+      - mazhai-network
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+
+  # ============================================================================
+  # BACKUP SERVICE
+  # ============================================================================
+
+  backup:
+    image: postgres:14-alpine
+    container_name: mazhai-backup
+    hostname: backup
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: ${POSTGRES_DB:-mazhai}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      BACKUP_SCHEDULE: ${BACKUP_SCHEDULE:-0 2 * * *}
+    volumes:
+      - ./backups:/backups
+      - ./docker/backup/backup.sh:/backup.sh:ro
+    command: sh -c "crond -f -l 2"
+    depends_on:
+      - postgres
+    networks:
+      - mazhai-network
+    restart: unless-stopped
+
+# ============================================================================
+# NETWORKS
+# ============================================================================
+
+networks:
+  mazhai-network:
+    driver: bridge
+    name: mazhai-network
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
+
+# ============================================================================
+# VOLUMES
+# ============================================================================
+
+volumes:
+  postgres-data:
+    name: mazhai-postgres-data
+    driver: local
+  redis-data:
+    name: mazhai-redis-data
+    driver: local
+  prometheus-data:
+    name: mazhai-prometheus-data
+    driver: local
+  grafana-data:
+    name: mazhai-grafana-data
+    driver: local
+  loki-data:
+    name: mazhai-loki-data
+    driver: local
+  nginx-cache:
+    name: mazhai-nginx-cache
+    driver: local

@@ -1,0 +1,56 @@
+spring:
+  application:
+    name: meaf-backend
+  
+  datasource:
+    url: jdbc:postgresql://localhost:5432/mazhai
+    username: postgres
+    password: postgres
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 2
+  
+  jpa:
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
+    hibernate:
+      ddl-auto: validate
+    show-sql: true
+    properties:
+      hibernate:
+        format_sql: true
+
+meaf:
+  jwt:
+    secret: 3cf3bd9f2da514c2227cb28db9b723cb5ab61dae1d6a929897701ad1aea54bb3
+    expiration: 604800000 # 7 days
+    issuer: mazhai-meaf
+  
+  sem:
+    version: 2.0.0
+    cache-enabled: true
+
+server:
+  port: 8080
+
+cors:
+  allowed-origins:
+    - http://localhost:3000
+    - http://localhost:3001
+    - http://localhost:3002
+  allowed-methods:
+    - GET
+    - POST
+    - PUT
+    - DELETE
+    - OPTIONS
+  allowed-headers:
+    - "*"
+  allow-credentials: true
+  max-age: 3600
+
+logging:
+  level:
+    root: INFO
+    com.mazhai: DEBUG
+    org.hibernate.SQL: DEBUG

@@ -1,0 +1,95 @@
+version: '3.8'
+
+# Node 1 (Primary): Ingress Gateway + MEAF Service + PostgreSQL Primary
+services:
+  postgres-primary:
+    image: postgres:14-alpine
+    container_name: mazhai-postgres-node1
+    hostname: postgres-node1
+    environment:
+      POSTGRES_DB: mazhai
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+      POSTGRES_INITDB_ARGS: "-c wal_level=replica -c max_wal_senders=3"
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-node1-data:/var/lib/postgresql/data
+      - ../../web/lib/meaf/schema-v2.sql:/docker-entrypoint-initdb.d/1-schema.sql
+      - ../../web/lib/meaf/seed-data-v2.sql:/docker-entrypoint-initdb.d/2-seed.sql
+      - ../../web/lib/meaf/recursive-cte.sql:/docker-entrypoint-initdb.d/3-functions.sql
+    networks:
+      - mazhai-cluster
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  meaf-service:
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+    container_name: mazhai-meaf-node1
+    hostname: meaf-node1
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-primary:5432/mazhai
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:-postgres}
+      MEAF_JWT_SECRET: ${JWT_SECRET:-3cf3bd9f2da514c2227cb28db9b723cb5ab61dae1d6a929897701ad1aea54bb3}
+      SERVER_PORT: 8080
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+    networks:
+      - mazhai-cluster
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/api/actuator/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+
+  nginx-ingress:
+    image: nginx:alpine
+    container_name: mazhai-ingress-node1
+    hostname: ingress-node1
+    ports:
+      - "7000:7000"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./ssl:/etc/nginx/ssl:ro
+    depends_on:
+      - meaf-service
+    networks:
+      - mazhai-cluster
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: mazhai-redis-node1
+    hostname: redis-node1
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-node1-data:/data
+    networks:
+      - mazhai-cluster
+    command: redis-server --appendonly yes
+    restart: unless-stopped
+
+networks:
+  mazhai-cluster:
+    driver: bridge
+    name: mazhai-cluster
+
+volumes:
+  postgres-node1-data:
+    name: mazhai-postgres-node1-data
+  redis-node1-data:
+    name: mazhai-redis-node1-data

@@ -1,0 +1,41 @@
+tunnel: f5f7ed9c-09cf-4188-b71c-ed40b18bed7f
+credentials-file: /etc/cloudflared/credentials.json
+
+# Ingress rules for mazhai.org
+ingress:
+  # Main application
+  - hostname: mazhai.org
+    service: http://host.docker.internal:13000
+    originRequest:
+      noTLSVerify: true
+  
+  # API backend
+  - hostname: api.mazhai.org
+    service: http://host.docker.internal:18080
+    originRequest:
+      noTLSVerify: true
+  
+  # Metrics and monitoring
+  - hostname: metrics.mazhai.org
+    service: http://host.docker.internal:19090
+    originRequest:
+      noTLSVerify: true
+  
+  # Grafana dashboard
+  - hostname: grafana.mazhai.org
+    service: http://host.docker.internal:13001
+    originRequest:
+      noTLSVerify: true
+  
+  # Catch-all rule (required)
+  - service: http_status:404
+
+# Logging
+loglevel: info
+logfile: /var/log/cloudflared.log
+
+# Auto-update
+no-autoupdate: false
+
+# Metrics
+metrics: localhost:9091

@@ -1,0 +1,82 @@
+version: '3.8'
+
+# Node 3 (Replica): MEAF Service + PostgreSQL Replica + WebRTC Signaling
+services:
+  postgres-replica:
+    image: postgres:14-alpine
+    container_name: mazhai-postgres-node3
+    hostname: postgres-node3
+    environment:
+      POSTGRES_DB: mazhai
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports:
+      - "5434:5432"
+    volumes:
+      - postgres-node3-data:/var/lib/postgresql/data
+    networks:
+      - mazhai-cluster
+    restart: unless-stopped
+
+  meaf-service:
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+    container_name: mazhai-meaf-node3
+    hostname: meaf-node3
+    ports:
+      - "8084:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-node3:5432/mazhai
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:-postgres}
+      MEAF_JWT_SECRET: ${JWT_SECRET:-3cf3bd9f2da514c2227cb28db9b723cb5ab61dae1d6a929897701ad1aea54bb3}
+      SERVER_PORT: 8080
+    depends_on:
+      - postgres-replica
+    networks:
+      - mazhai-cluster
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/api/actuator/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+
+  webrtc-signaling:
+    image: mazhai/webrtc-signaling:latest
+    container_name: mazhai-webrtc-node3
+    hostname: webrtc-node3
+    ports:
+      - "8085:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+    networks:
+      - mazhai-cluster
+    restart: unless-stopped
+
+  sync-hub:
+    image: mazhai/sync-hub:latest
+    container_name: mazhai-sync-node3
+    hostname: sync-node3
+    ports:
+      - "8086:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      POSTGRES_URL: jdbc:postgresql://postgres-node3:5432/mazhai
+    depends_on:
+      - postgres-replica
+    networks:
+      - mazhai-cluster
+    restart: unless-stopped
+
+networks:
+  mazhai-cluster:
+    external: true
+    name: mazhai-cluster
+
+volumes:
+  postgres-node3-data:
+    name: mazhai-postgres-node3-data

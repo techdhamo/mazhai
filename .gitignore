@@ -1,0 +1,43 @@
+# Node
+node_modules/
+.next/
+.nuxt/
+dist/
+build/
+out/
+coverage/
+.parcel-cache/
+.turbo/
+
+# Python (scripts)
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Java
+target/
+.gradle/
+*.class
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Logs & env
+*.log
+.env
+.env.*
+!.env.example
+cert.pem
+*.keystore
+*.pem
+*.p12
+cloudflared/*.json
+
+# Artifacts
+*.tar.gz
+*.zip
+*.apk

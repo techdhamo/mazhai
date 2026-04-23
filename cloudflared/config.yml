@@ -1,0 +1,18 @@
+tunnel: d406a73a-bf0b-45a7-82a5-083e8db73564
+credentials-file: /etc/cloudflared/d406a73a-bf0b-45a7-82a5-083e8db73564.json
+
+ingress:
+  # Route mazhai.org.ds3.world to Next.js frontend
+  - hostname: mazhai.org.ds3.world
+    service: http://host.docker.internal:3000
+  
+  # Route www.mazhai.org.ds3.world to Next.js frontend
+  - hostname: www.mazhai.org.ds3.world
+    service: http://host.docker.internal:3000
+  
+  # Route api.mazhai.org.ds3.world to Spring Boot backend
+  - hostname: api.mazhai.org.ds3.world
+    service: http://host.docker.internal:8080
+  
+  # Catch-all rule (required)
+  - service: http_status:404

@@ -1,0 +1,105 @@
+spring:
+  application:
+    name: meaf-backend
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.mail.MailSenderAutoConfiguration
+      - org.springframework.boot.autoconfigure.mail.MailValidationAutoConfiguration
+      - org.springframework.boot.actuate.autoconfigure.mail.MailHealthIndicatorAutoConfiguration
+      - org.springframework.boot.actuate.autoconfigure.health.HealthIndicatorAutoConfiguration
+      - org.springframework.boot.actuate.autoconfigure.ActuatorAutoConfiguration
+      - org.springframework.boot.autoconfigure.mail.MailAutoConfiguration
+      - org.springframework.boot.actuate.autoconfigure.health.HealthEndpointAutoConfiguration
+  
+  datasource:
+    url: jdbc:postgresql://mazhai-postgres:5432/mazhai
+    username: postgres
+    password: postgres
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 5
+      connection-timeout: 30000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+  
+  jpa:
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+    properties:
+      hibernate:
+        format_sql: true
+        use_sql_comments: true
+        jdbc:
+          batch_size: 20
+        order_inserts: true
+        order_updates: true
+  
+  cache:
+    type: caffeine
+    caffeine:
+      spec: maximumSize=1000,expireAfterWrite=7d
+
+server:
+  port: 10200
+  servlet:
+    context-path: /api
+  compression:
+    enabled: true
+
+# MEAF Configuration
+meaf:
+  jwt:
+    secret: ${JWT_SECRET:3cf3bd9f2da514c2227cb28db9b723cb5ab61dae1d6a929897701ad1aea54bb3}
+    expiration: 604800000 # 7 days in milliseconds
+    issuer: mazhai-meaf
+  
+  sem:
+    version: 2.0.0
+    cache-enabled: true
+    cache-ttl: 604800000 # 7 days
+  
+  audit:
+    enabled: true
+    retention-days: 90
+    async: true
+
+# Authentication Configuration
+auth:
+  jwt:
+    secret: ${JWT_SECRET:3cf3bd9f2da514c2227cb28db9b723cb5ab61dae1d6a929897701ad1aea54bb3}
+    expiration: 604800000 # 7 days
+    refresh-expiration: 2592000000 # 30 days
+  
+  google:
+    client-id: ${GOOGLE_CLIENT_ID:your-google-client-id}
+  
+  github:
+    client-id: ${GITHUB_CLIENT_ID:your-github-client-id}
+    client-secret: ${GITHUB_CLIENT_SECRET:your-github-client-secret}
+
+# Email Configuration - Disabled to prevent startup issues
+# spring.mail:
+#   host: ${SMTP_HOST:smtp.gmail.com}
+#   port: ${SMTP_PORT:587}
+#   username: ${SMTP_USERNAME:}
+#   password: ${SMTP_PASSWORD:}
+#   properties:
+#     mail:
+#       smtp:
+#         auth: true
+#         starttls:
+#           enable: true
+#           required: true
+
+# Email Configuration
+notification:
+  resend:
+    api-key: ${RESEND_API_KEY:}
+    from-email: ${RESEND_FROM_EMAIL:noreply@mazhai.org}
+  fallback:
+    enabled: ${NOTIFICATION_FALLBACK_ENABLED:true}
+  unsubscribe:
+    secret: ${UNSUBSCRIBE_SECRET:d2bs103w0rld9bc5de9c88112984800158ce16a1468718c78e3653206dfc4f040}
